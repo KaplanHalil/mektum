@@ -1,0 +1,184 @@
+import AVFoundation
+import CryptoKit
+import Foundation
+import GizliKasaCore
+
+func tempDir() -> URL {
+    let u = FileManager.default.temporaryDirectory.appendingPathComponent("gk-test-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+    return u
+}
+
+struct ChunkedCipherTests {
+    func roundTripAndRandomAccess() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = Crypto.randomBytes(10_000)
+        let key = SymmetricKey(size: .bits256)
+        let id = UUID()
+        let enc = dir.appendingPathComponent("blob")
+        try ChunkedCipher.encrypt(plain, key: key, fileID: id, chunkSize: 1000).write(to: enc)
+
+        let r = try EncryptedFileReader(url: enc, key: key, fileID: id)
+        check(r.plainSize == 10_000)
+        check(try r.readAll() == plain)
+        check(try r.read(offset: 950, length: 2100) == plain.subdata(in: 950..<3050))
+        check(try r.read(offset: 9_990, length: 500) == plain.subdata(in: 9_990..<10_000))
+        check(try r.read(offset: 20_000, length: 5).isEmpty)
+    }
+
+    func streamingEncryptMatches() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plain = Crypto.randomBytes(3 * 1024 + 7)
+        let src = dir.appendingPathComponent("src.bin")
+        try plain.write(to: src)
+        let key = SymmetricKey(size: .bits256)
+        let id = UUID()
+        let enc = dir.appendingPathComponent("enc")
+        _ = try ChunkedCipher.encryptFile(at: src, to: enc, key: key, fileID: id, chunkSize: 1024)
+        let encData = try Data(contentsOf: enc)
+        check(encData.range(of: plain.prefix(64)) == nil) // düz veri yok
+        check(try EncryptedFileReader(url: enc, key: key, fileID: id).readAll() == plain)
+    }
+
+    func emptyFile() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let key = SymmetricKey(size: .bits256)
+        let id = UUID()
+        let enc = dir.appendingPathComponent("e")
+        try ChunkedCipher.encrypt(Data(), key: key, fileID: id).write(to: enc)
+        check(try EncryptedFileReader(url: enc, key: key, fileID: id).readAll().isEmpty)
+    }
+
+    func tamperingDetected() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let key = SymmetricKey(size: .bits256)
+        let id = UUID()
+        var enc = try ChunkedCipher.encrypt(Crypto.randomBytes(5000), key: key, fileID: id, chunkSize: 1000)
+        enc[ChunkedCipher.headerSize + 1500] ^= 0xFF
+        let url = dir.appendingPathComponent("t")
+        try enc.write(to: url)
+        let r = try EncryptedFileReader(url: url, key: key, fileID: id)
+        expectThrows(nil) { _ = try r.readAll() }
+
+        // Yanlış anahtar
+        let good = dir.appendingPathComponent("g")
+        try ChunkedCipher.encrypt(Data("merhaba".utf8), key: key, fileID: id).write(to: good)
+        let wrong = try EncryptedFileReader(url: good, key: SymmetricKey(size: .bits256), fileID: id)
+        expectThrows(nil) { _ = try wrong.readAll() }
+        // Başka dosya kimliği (parça takası)
+        let swapped = try EncryptedFileReader(url: good, key: key, fileID: UUID())
+        expectThrows(nil) { _ = try swapped.readAll() }
+    }
+
+    func truncationDetected() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let key = SymmetricKey(size: .bits256)
+        let id = UUID()
+        let enc = try ChunkedCipher.encrypt(Crypto.randomBytes(5000), key: key, fileID: id, chunkSize: 1000)
+        let url = dir.appendingPathComponent("t")
+        try enc.prefix(enc.count - (1000 + ChunkedCipher.overhead)).write(to: url)
+        expectThrows(nil) { _ = try EncryptedFileReader(url: url, key: key, fileID: id) }
+    }
+}
+
+struct VaultTests {
+    func fullLifecycle() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let root = dir.appendingPathComponent(".vault")
+        let vault = Vault(root: root)
+        check(!vault.exists)
+        try vault.create(password: "doğru-parola", iterations: 1000)
+        check(vault.exists)
+
+        let src = dir.appendingPathComponent("gizli belge.pdf")
+        let content = Data("%PDF-1.4 çok gizli içerik".utf8)
+        try content.write(to: src)
+        let item = try vault.importFile(at: src)
+        check(item.kind == .pdf)
+
+        // Kasadaki hiçbir dosyada ne ad ne içerik düz halde olmamalı
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!
+        for case let f as URL in files {
+            guard let d = try? Data(contentsOf: f) else { continue }
+            check(d.range(of: Data("gizli belge".utf8)) == nil)
+            check(d.range(of: Data("çok gizli".utf8)) == nil)
+        }
+
+        vault.lockVault()
+        expectThrows(VaultError.locked) { _ = try vault.reader(for: item) }
+
+        let v2 = Vault(root: root)
+        expectThrows(VaultError.wrongPassword) { try v2.unlock(password: "yanlış") }
+        try v2.unlock(password: "doğru-parola")
+        check(v2.listItems().map(\.name) == ["gizli belge.pdf"])
+        check(try v2.reader(for: v2.listItems()[0]).readAll() == content)
+
+        try v2.changePassword(current: "doğru-parola", new: "yeni")
+        let v3 = Vault(root: root)
+        expectThrows(VaultError.wrongPassword) { try v3.unlock(password: "doğru-parola") }
+        try v3.unlock(password: "yeni")
+        check(try v3.reader(for: v3.listItems()[0]).readAll() == content)
+
+        try v3.delete(v3.listItems()[0])
+        check(v3.listItems().isEmpty)
+    }
+}
+
+nonisolated(unsafe) var failures = 0
+nonisolated(unsafe) var checks = 0
+
+func check(_ cond: @autoclosure () throws -> Bool, file: String = #fileID, line: Int = #line) {
+    checks += 1
+    do { if try !cond() { failures += 1; print("  BAŞARISIZ \(file):\(line)") } }
+    catch { failures += 1; print("  HATA \(file):\(line): \(error)") }
+}
+
+func expectThrows(_ expected: VaultError?, file: String = #fileID, line: Int = #line, _ body: () throws -> Void) {
+    checks += 1
+    do { try body(); failures += 1; print("  HATA FIRLATILMADI \(file):\(line)") }
+    catch let e as VaultError {
+        if let expected, expected != e { failures += 1; print("  YANLIŞ HATA \(file):\(line): \(e)") }
+    } catch { failures += 1; print("  BEKLENMEYEN HATA \(file):\(line): \(error)") }
+}
+
+func run(_ name: String, _ f: () throws -> Void) {
+    let before = failures
+    do { try f() } catch { failures += 1; print("  HATA: \(error)") }
+    print(failures == before ? "✓ \(name)" : "✗ \(name)")
+}
+
+let c = ChunkedCipherTests()
+run("parçalı şifreleme + rastgele erişim") { try c.roundTripAndRandomAccess() }
+run("akış halinde dosya şifreleme") { try c.streamingEncryptMatches() }
+run("boş dosya") { try c.emptyFile() }
+run("kurcalama / yanlış anahtar tespiti") { try c.tamperingDetected() }
+run("kırpma tespiti") { try c.truncationDetected() }
+run("kasa yaşam döngüsü (parola, içe aktarma, kilit, parola değişimi, silme)") { try VaultTests().fullLifecycle() }
+
+// Gerçek bir videoyu kasaya alıp şifreli akış üzerinden AVFoundation'a oynatılabilir mi diye sor.
+let sampleVideo = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/SiriSetup.framework/Versions/A/Resources/Siri Is Ready - 480 x 250.mp4")
+if FileManager.default.fileExists(atPath: sampleVideo.path) {
+    let dir = tempDir()
+    let vault = Vault(root: dir.appendingPathComponent(".vault"))
+    do {
+        try vault.create(password: "test-parola", iterations: 1000)
+        let item = try vault.importFile(at: sampleVideo)
+        let loader = EncryptedAssetLoader(reader: try vault.reader(for: item), item: item)
+        let (playable, duration, tracks) = try await loader.asset.load(.isPlayable, .duration, .tracks)
+        let before = failures
+        check(playable)
+        check(duration.seconds > 0.5)
+        check(tracks.contains { $0.mediaType == .video })
+        print(failures == before ? "✓ şifreli akıştan video oynatma (\(String(format: "%.1f", duration.seconds)) sn, \(tracks.count) iz)" : "✗ şifreli akıştan video oynatma")
+        loader.close()
+    } catch { failures += 1; print("✗ şifreli akıştan video oynatma: \(error)") }
+    try? FileManager.default.removeItem(at: dir)
+}
+print("\n\(checks) kontrol, \(failures) hata")
+exit(failures == 0 ? 0 : 1)

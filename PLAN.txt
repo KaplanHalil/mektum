@@ -1,0 +1,112 @@
+Mektum - Development plan and roadmap
+=====================================
+
+Mektum is an open-source encrypted file vault for macOS. This file records the
+original goals, the main technical decisions and what has been built so far.
+[x] = done, [ ] = planned.
+
+Goals
+-----
+- Every file added to the app (video, PDF, image, document...) is encrypted with
+  AES-256, using a key derived from the user's master password.
+- Files stay encrypted on disk and in memory. Only the part being viewed is
+  decrypted, in RAM, and plaintext is never written to disk.
+- Vault contents are invisible in Finder: hidden folder, random UUID file names,
+  and even the original file names are kept in the encrypted index.
+- Videos play in the app's own player, so nothing is recorded in the history of
+  external players (QuickTime, IINA...), in Recent Items or in Now Playing.
+- The app asks for the master password on every launch (it is created on the first one).
+
+Technical decisions
+-------------------
+- Language/UI  : Swift + SwiftUI (macOS 13+), built with Swift Package Manager.
+                 Builds with Xcode or with only the Command Line Tools; build.sh
+                 assembles the .app bundle.
+- Encryption   : AES-256-GCM (Apple CryptoKit): confidentiality and integrity, so
+                 tampered data or a wrong password is rejected.
+- Key hierarchy: PBKDF2-HMAC-SHA256, 600,000 rounds, 16-byte random salt
+                 (CommonCrypto). The password-derived key (KEK) wraps a random 256-bit
+                 master key (DEK). Every file also has its own random 256-bit key,
+                 stored in the encrypted index under the DEK. Changing the password
+                 only re-wraps the DEK; files are not re-encrypted.
+- File format  : 1 MiB chunks, each with its own nonce and GCM tag.
+                 AAD = file ID + chunk index + last-chunk flag, so reordered or
+                 truncated chunks are detected. Fixed-size chunks give random access:
+                 seeking in a video only decrypts the chunks needed.
+- Storage      : ~/Library/Application Support/Mektum/.vault (hidden)
+                   vault.json   -> salt, round count, wrapped DEK (nothing secret)
+                   index.bin    -> encrypted file list (names, types, sizes, folders,
+                                   tags, per-file keys)
+                   blobs/<uuid> -> encrypted content
+- Video        : AVPlayer + AVAssetResourceLoaderDelegate on a custom mektum:// scheme.
+                 The player asks for byte ranges and the app decrypts the matching
+                 chunks in memory. The URL holds only a UUID, never a file name.
+                 Now Playing updates are disabled.
+- PDF/Image/Text: PDFKit, NSImage and NSTextView, opened directly from in-memory data.
+- Hardening    : window excluded from screen capture, no window-state restoration,
+                 no Recent Items entries, auto-lock on sleep / screen lock / inactivity,
+                 keys and caches dropped from memory when locked.
+
+Known limitations (also listed in the README)
+---------------------------------------------
+- Deleting an original after import does not guarantee that the data is physically
+  gone on SSD/APFS; FileVault should be on.
+- Content being viewed is plaintext in RAM; macOS may swap it to disk under memory
+  pressure (swap is encrypted when FileVault is on).
+- "Export Unencrypted" intentionally writes a plaintext copy to disk.
+
+Phase 1 - Core app
+------------------
+[x] 1. Repository setup: git, MIT license, README, .gitignore
+[x] 2. Swift package layout: core library, app target, self-test runner
+[x] 3. Crypto layer: PBKDF2 key derivation, AES-256-GCM, chunked file format
+[x] 4. Vault: create/unlock with a master password, encrypted index, import,
+       delete, change password, export, random-access reader
+[x] 5. Self-tests: encrypt/decrypt, wrong password, tamper and truncation
+       detection, range reads, streaming a real video through AVFoundation
+[x] 6. UI: first-run setup, lock screen, file list, drag-and-drop import,
+       option to delete originals after import
+[x] 7. Viewers: streamed video/audio player, PDF, image, text
+[x] 8. Hardening: auto-lock, screen-capture protection, no Recent Items,
+       no window-state restoration
+[x] 9. build.sh: release build, .app bundle, Info.plist, ad-hoc signature
+
+Phase 2 - Organisation and privacy controls
+-------------------------------------------
+[x] 10. English UI and a Settings window (⌘,)
+[x] 11. Folders: create, rename, delete; move files by context menu or by dragging
+        them onto a folder; import straight into the selected folder
+[x] 12. Tags: add and remove tags, filter by tag in the sidebar, search by tag
+        (older vault indexes stay readable)
+[x] 13. Background lock setting: never / when hidden or minimised / when switching apps
+[x] 14. Panic shortcut ⌃⌥⌘H, system-wide: stops playback, locks, hides or quits the app
+        (Carbon RegisterEventHotKey, no Accessibility permission needed)
+[x] 15. Automatic migration of vaults created under the app's earlier working names
+
+Phase 3 - Name and identity
+---------------------------
+Mektûm (Ottoman Turkish, مکتوم): concealed, kept secret, never told.
+[x] 16. Final name: Mektum (package, targets, bundle id, URL scheme)
+[x] 17. App icon drawn in code: a gold eight-pointed star with a keyhole on navy
+        (Scripts/make_icon.swift)
+
+Phase 4 - Viewer improvements
+-----------------------------
+[x] 18. Robust text viewer: NSTextView (fast, selectable, ⌘F find), clear messages
+        for empty and non-text files, UTF-8/16/32 and Windows-1254 decoding
+[x] 19. JSON: formatted / raw view (sorted keys), JSON Lines support, invalid-JSON
+        warning; .jsonl/.ndjson/.log/.yml/.ini etc. always open as text
+
+Phase 5 - Open source release
+-----------------------------
+[x] 20. GitHub README: badges, install, usage guide, shortcuts, security design
+[x] 21. Public repository with private vulnerability reporting enabled
+[x] 22. GitHub Actions CI: self-tests and app bundle build on every push
+
+Roadmap
+-------
+[ ] Argon2id key derivation (stronger brute-force resistance)
+[ ] Thumbnail previews for videos and images, generated in memory only
+[ ] Developer ID signing + notarization, downloadable builds on GitHub Releases
+[ ] Playback for formats macOS doesn't support natively (MKV, AVI)
+[ ] Independent security review
