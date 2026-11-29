@@ -2,22 +2,39 @@ import AppKit
 import SwiftUI
 
 @main
-struct GizliKasaApp: App {
+struct HushboxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var state = AppState()
 
     var body: some Scene {
-        Window("GizliKasa", id: "main") {
+        Window("Hushbox", id: "main") {
             RootView()
                 .environmentObject(state)
-                .frame(minWidth: 760, minHeight: 480)
+                .frame(minWidth: 900, minHeight: 520)
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Dosya Ekle…") { state.pickFiles() }
+                Button("Add Files…") { state.pickFiles() }
                     .keyboardShortcut("o")
                     .disabled(state.phase != .unlocked)
+                Button("New Folder…") {
+                    NotificationCenter.default.post(name: .newFolderRequested, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(state.phase != .unlocked)
             }
+            CommandGroup(after: .appSettings) {
+                Divider()
+                Button("Lock Vault") { state.lock() }
+                    .keyboardShortcut("l")
+                    .disabled(state.phase != .unlocked)
+                Button("Panic (Lock & Hide)") { state.panic() }
+                    .keyboardShortcut("h", modifiers: [.command, .option, .control])
+            }
+        }
+
+        Settings {
+            SettingsView().environmentObject(state)
         }
     }
 }
@@ -29,25 +46,36 @@ struct RootView: View {
         switch state.phase {
         case .setup: SetupView()
         case .locked: UnlockView()
-        case .unlocked: VaultView()
+        case .unlocked: LibraryView()
         }
     }
 }
 
-/// macOS seviyesinde iz bırakmamaya yönelik sertleştirmeler.
+/// The app icon as a SwiftUI view (used on the lock screens).
+struct AppLogo: View {
+    let size: CGFloat
+    var body: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+    }
+}
+
+/// macOS-level hardening so the app leaves as few traces as possible.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowObserver: NSObjectProtocol?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // Pencere durumunu (ve içindeki görüntüyü) ~/Library/Saved Application State'e kaydetme.
+        // Don't save window state (and its snapshots) to ~/Library/Saved Application State.
         UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
-        UserDefaults.standard.set(false, forKey: "ApplePersistenceIgnoreState")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        // "Son Kullanılanlar" listesine hiçbir şey ekleme.
+        // Never add anything to Recent Items.
         NSDocumentController.shared.clearRecentDocuments(nil)
 
         harden(NSApp.windows)
@@ -60,13 +88,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func harden(_ windows: [NSWindow]) {
         for w in windows {
-            // Ekran görüntüsü / ekran kaydı / ekran paylaşımında pencere içeriği görünmez.
+            // Hidden from screenshots, screen recording and screen sharing.
             w.sharingType = .none
             w.isRestorable = false
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        PanicHotKey.shared.unregister()
+    }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 }

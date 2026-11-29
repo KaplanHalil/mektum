@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "GizliKasa",
+    name: "Hushbox",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "GizliKasa", targets: ["GizliKasa"]),
-        .library(name: "GizliKasaCore", targets: ["GizliKasaCore"]),
+        .executable(name: "Hushbox", targets: ["Hushbox"]),
+        .library(name: "HushboxCore", targets: ["HushboxCore"]),
     ],
     targets: [
-        .target(name: "GizliKasaCore"),
-        .executableTarget(name: "GizliKasa", dependencies: ["GizliKasaCore"]),
+        .target(name: "HushboxCore"),
+        .executableTarget(name: "Hushbox", dependencies: ["HushboxCore"]),
         // Command Line Tools ortamında XCTest/Swift Testing makroları olmadığı için
-        // testler bağımsız bir program olarak çalışır:  swift run GizliKasaSelfTest
-        .executableTarget(name: "GizliKasaSelfTest", dependencies: ["GizliKasaCore"]),
+        // testler bağımsız bir program olarak çalışır:  swift run HushboxSelfTest
+        .executableTarget(name: "HushboxSelfTest", dependencies: ["HushboxCore"]),
     ]
 )

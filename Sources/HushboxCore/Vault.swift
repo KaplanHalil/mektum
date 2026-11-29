@@ -10,6 +10,27 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
     public let addedAt: Date
     /// Bu dosyaya özel rastgele AES-256 anahtarı (index ile birlikte DEK ile şifreli).
     let fileKey: Data
+    /// İçinde bulunduğu klasör (nil = kök).
+    public var folderID: UUID?
+    public var tags: [String]
+
+    init(id: UUID, name: String, size: UInt64, addedAt: Date, fileKey: Data,
+         folderID: UUID? = nil, tags: [String] = []) {
+        self.id = id; self.name = name; self.size = size; self.addedAt = addedAt
+        self.fileKey = fileKey; self.folderID = folderID; self.tags = tags
+    }
+
+    // Eski (v0.1) dizinlerde folderID/tags alanları yok: geriye dönük uyumlu çözümleme.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        size = try c.decode(UInt64.self, forKey: .size)
+        addedAt = try c.decode(Date.self, forKey: .addedAt)
+        fileKey = try c.decode(Data.self, forKey: .fileKey)
+        folderID = try c.decodeIfPresent(UUID.self, forKey: .folderID)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+    }
 
     public var fileExtension: String { (name as NSString).pathExtension.lowercased() }
     public var utType: UTType? { UTType(filenameExtension: fileExtension) }
@@ -36,8 +57,24 @@ struct VaultHeader: Codable {
     var wrappedKey: Data
 }
 
+/// Kasa içi klasör. Adı da şifreli dizinde saklanır.
+public struct VaultFolder: Codable, Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public var name: String
+    public let createdAt: Date
+}
+
 private struct VaultIndex: Codable {
     var items: [VaultItem]
+    var folders: [VaultFolder]
+
+    init(items: [VaultItem], folders: [VaultFolder]) { self.items = items; self.folders = folders }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decode([VaultItem].self, forKey: .items)
+        folders = try c.decodeIfPresent([VaultFolder].self, forKey: .folders) ?? []
+    }
 }
 
 /// Şifreli kasa. Tüm içerik `root` altında, rastgele adlarla ve şifreli tutulur.
@@ -45,6 +82,7 @@ public final class Vault: @unchecked Sendable {
     public let root: URL
     private var masterKey: SymmetricKey?
     private var items: [VaultItem] = []
+    private var folders: [VaultFolder] = []
     private let lock = NSLock()
     private static let headerAAD = Data("GizliKasa.header.v1".utf8)
     private static let indexAAD = Data("GizliKasa.index.v1".utf8)
@@ -53,19 +91,44 @@ public final class Vault: @unchecked Sendable {
     private var indexURL: URL { root.appendingPathComponent("index.bin") }
     private var blobsURL: URL { root.appendingPathComponent("blobs", isDirectory: true) }
 
-    /// Varsayılan konum: ~/Library/Application Support/GizliKasa/.vault (Finder'da gizli).
-    /// Geliştirme/test için GIZLIKASA_VAULT_PATH ortam değişkeniyle değiştirilebilir.
+    /// Varsayılan konum: ~/Library/Application Support/Hushbox/.vault (Finder'da gizli).
+    /// Geliştirme/test için HUSHBOX_VAULT_PATH ortam değişkeniyle değiştirilebilir.
     public static var defaultLocation: URL {
-        if let custom = ProcessInfo.processInfo.environment["GIZLIKASA_VAULT_PATH"], !custom.isEmpty {
+        if let custom = ProcessInfo.processInfo.environment["HUSHBOX_VAULT_PATH"], !custom.isEmpty {
             return URL(fileURLWithPath: custom, isDirectory: true)
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("GizliKasa", isDirectory: true)
+        return base.appendingPathComponent("Hushbox", isDirectory: true)
             .appendingPathComponent(".vault", isDirectory: true)
     }
 
     public init(root: URL = Vault.defaultLocation) {
         self.root = root
+    }
+
+    /// Uygulamanın eski adıyla (GizliKasa) oluşturulmuş kasayı yeni konuma taşır.
+    /// Yeni konumda kasa yoksa ve eskisi varsa klasör olduğu gibi taşınır. Taşındıysa true.
+    @discardableResult
+    public static func migrateLegacyVault(to newRoot: URL = Vault.defaultLocation) -> Bool {
+        guard ProcessInfo.processInfo.environment["HUSHBOX_VAULT_PATH"] == nil else { return false }
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let legacyParent = base.appendingPathComponent("GizliKasa", isDirectory: true)
+        let legacy = legacyParent.appendingPathComponent(".vault", isDirectory: true)
+        guard fm.fileExists(atPath: legacy.appendingPathComponent("vault.json").path),
+              !fm.fileExists(atPath: newRoot.appendingPathComponent("vault.json").path)
+        else { return false }
+        do {
+            try fm.createDirectory(at: newRoot.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: newRoot.path) { try fm.removeItem(at: newRoot) } // boş kalıntı
+            try fm.moveItem(at: legacy, to: newRoot)
+            hideFromFinder(newRoot)
+            // Eski üst klasör boş kaldıysa kaldır.
+            if (try? fm.contentsOfDirectory(atPath: legacyParent.path))?.filter({ $0 != ".DS_Store" }).isEmpty == true {
+                try? fm.removeItem(at: legacyParent)
+            }
+            return true
+        } catch { return false }
     }
 
     public var exists: Bool { FileManager.default.fileExists(atPath: headerURL.path) }
@@ -89,7 +152,7 @@ public final class Vault: @unchecked Sendable {
         let header = VaultHeader(version: 1, salt: salt, iterations: iterations, wrappedKey: wrapped)
         try Self.atomicWrite(try JSONEncoder().encode(header), to: headerURL)
 
-        lock.withLock { masterKey = dek; items = [] }
+        lock.withLock { masterKey = dek; items = []; folders = [] }
         try saveIndex()
     }
 
@@ -102,12 +165,12 @@ public final class Vault: @unchecked Sendable {
         catch { throw VaultError.wrongPassword }
         let dek = SymmetricKey(data: dekData)
         let loaded = try Self.loadIndex(at: indexURL, key: dek)
-        lock.withLock { masterKey = dek; items = loaded }
+        lock.withLock { masterKey = dek; items = loaded.items; folders = loaded.folders }
     }
 
     /// Anahtarı ve meta verileri bellekten atar.
     public func lockVault() {
-        lock.withLock { masterKey = nil; items = [] }
+        lock.withLock { masterKey = nil; items = []; folders = [] }
     }
 
     public func changePassword(current: String, new: String) throws {
@@ -132,14 +195,16 @@ public final class Vault: @unchecked Sendable {
 
     /// Dosyayı şifreleyerek kasaya ekler. Düz içerik diske yazılmaz.
     @discardableResult
-    public func importFile(at url: URL, progress: ((Double) -> Void)? = nil) throws -> VaultItem {
+    public func importFile(at url: URL, folderID: UUID? = nil, tags: [String] = [],
+                           progress: ((Double) -> Void)? = nil) throws -> VaultItem {
         guard isUnlocked else { throw VaultError.locked }
         let id = UUID()
         let fileKey = SymmetricKey(size: .bits256)
         let dest = blobURL(for: id)
         let size = try ChunkedCipher.encryptFile(at: url, to: dest, key: fileKey, fileID: id, progress: progress)
         let item = VaultItem(id: id, name: url.lastPathComponent, size: size,
-                             addedAt: Date(), fileKey: fileKey.rawData)
+                             addedAt: Date(), fileKey: fileKey.rawData,
+                             folderID: folderID, tags: tags)
         lock.withLock { items.append(item) }
         do { try saveIndex() } catch {
             lock.withLock { items.removeAll { $0.id == id } }
@@ -175,6 +240,81 @@ public final class Vault: @unchecked Sendable {
         try saveIndex()
     }
 
+    // MARK: - Klasörler ve etiketler
+
+    public func listFolders() -> [VaultFolder] {
+        lock.withLock { folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    }
+
+    @discardableResult
+    public func createFolder(named name: String) throws -> VaultFolder {
+        let folder = VaultFolder(id: UUID(), name: name, createdAt: Date())
+        try mutate { $0.folders.append(folder) }
+        return folder
+    }
+
+    public func renameFolder(_ id: UUID, to name: String) throws {
+        try mutate { idx in
+            if let i = idx.folders.firstIndex(where: { $0.id == id }) { idx.folders[i].name = name }
+        }
+    }
+
+    /// Klasörü siler; içindeki dosyalar silinmez, köke taşınır.
+    public func deleteFolder(_ id: UUID) throws {
+        try mutate { idx in
+            idx.folders.removeAll { $0.id == id }
+            for i in idx.items.indices where idx.items[i].folderID == id { idx.items[i].folderID = nil }
+        }
+    }
+
+    public func move(_ itemIDs: [UUID], to folderID: UUID?) throws {
+        try mutate { idx in
+            for i in idx.items.indices where itemIDs.contains(idx.items[i].id) { idx.items[i].folderID = folderID }
+        }
+    }
+
+    public func setTags(_ tags: [String], for itemID: UUID) throws {
+        let clean = Self.normalizeTags(tags)
+        try mutate { idx in
+            if let i = idx.items.firstIndex(where: { $0.id == itemID }) { idx.items[i].tags = clean }
+        }
+    }
+
+    /// Kasadaki tüm etiketler, alfabetik.
+    public func allTags() -> [String] {
+        let set = lock.withLock { Set(items.flatMap(\.tags)) }
+        return set.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    public static func normalizeTags(_ tags: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for t in tags {
+            let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            // "İ".lowercased() birleşik nokta (U+0307) üretir; "İş" ile "iş" aynı sayılsın.
+            let key = trimmed.lowercased().replacingOccurrences(of: "\u{0307}", with: "")
+            guard !trimmed.isEmpty, seen.insert(key).inserted else { continue }
+            out.append(trimmed)
+        }
+        return out
+    }
+
+    /// Dizini atomik olarak değiştirir; kaydetme başarısız olursa bellekteki hali geri alır.
+    private func mutate(_ change: (inout VaultIndex) -> Void) throws {
+        guard isUnlocked else { throw VaultError.locked }
+        let before: VaultIndex = lock.withLock {
+            let old = VaultIndex(items: items, folders: folders)
+            var new = old
+            change(&new)
+            items = new.items; folders = new.folders
+            return old
+        }
+        do { try saveIndex() } catch {
+            lock.withLock { items = before.items; folders = before.folders }
+            throw error
+        }
+    }
+
     /// Rastgele erişimli, bellekte çözen okuyucu açar.
     public func reader(for item: VaultItem) throws -> EncryptedFileReader {
         guard isUnlocked else { throw VaultError.locked }
@@ -187,7 +327,7 @@ public final class Vault: @unchecked Sendable {
         let r = try reader(for: item)
         defer { r.close() }
         FileManager.default.createFile(atPath: destination.path, contents: nil)
-        guard let out = FileHandle(forWritingAtPath: destination.path) else { throw VaultError.io("yazılamadı") }
+        guard let out = FileHandle(forWritingAtPath: destination.path) else { throw VaultError.io("cannot write") }
         defer { try? out.close() }
         var offset: UInt64 = 0
         while offset < r.plainSize {
@@ -209,18 +349,20 @@ public final class Vault: @unchecked Sendable {
     }
 
     private func saveIndex() throws {
-        let (key, snapshot): (SymmetricKey?, [VaultItem]) = lock.withLock { (masterKey, items) }
+        let (key, snapshot): (SymmetricKey?, VaultIndex) = lock.withLock {
+            (masterKey, VaultIndex(items: items, folders: folders))
+        }
         guard let key else { throw VaultError.locked }
-        var plain = try JSONEncoder().encode(VaultIndex(items: snapshot))
+        var plain = try JSONEncoder().encode(snapshot)
         defer { plain.resetBytes(in: 0..<plain.count) }
         try Self.atomicWrite(try Crypto.seal(plain, key: key, aad: Self.indexAAD), to: indexURL)
     }
 
-    private static func loadIndex(at url: URL, key: SymmetricKey) throws -> [VaultItem] {
-        guard let sealed = try? Data(contentsOf: url) else { return [] }
+    private static func loadIndex(at url: URL, key: SymmetricKey) throws -> VaultIndex {
+        guard let sealed = try? Data(contentsOf: url) else { return VaultIndex(items: [], folders: []) }
         var plain = try Crypto.open(sealed, key: key, aad: indexAAD)
         defer { plain.resetBytes(in: 0..<plain.count) }
-        return try JSONDecoder().decode(VaultIndex.self, from: plain).items
+        return try JSONDecoder().decode(VaultIndex.self, from: plain)
     }
 
     private static func atomicWrite(_ data: Data, to url: URL) throws {

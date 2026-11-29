@@ -1,9 +1,9 @@
 import AVKit
-import GizliKasaCore
+import HushboxCore
 import PDFKit
 import SwiftUI
 
-/// Seçili öğeyi bellekte çözerek gösterir. Hiçbir zaman diske düz veri yazmaz.
+/// Shows the selected item by decrypting it in memory. Never writes plaintext to disk.
 struct ViewerView: View {
     @EnvironmentObject var state: AppState
     let item: VaultItem
@@ -19,12 +19,11 @@ struct ViewerView: View {
                 Unsupported(item: item)
             }
         }
-        .navigationTitle("GizliKasa") // Pencere başlığında dosya adı görünmesin.
         .frame(minWidth: 420, minHeight: 300)
     }
 }
 
-// MARK: - Video / Ses
+// MARK: - Video / audio
 
 @MainActor
 final class MediaController: ObservableObject {
@@ -42,14 +41,14 @@ final class MediaController: ObservableObject {
             let playerItem = AVPlayerItem(asset: loader.asset)
             statusObservation = playerItem.observe(\.status) { [weak self] pi, _ in
                 guard pi.status == .failed else { return }
-                let msg = "Bu ortam biçimi oynatılamıyor (macOS yalnızca MP4/MOV/M4V/MP3/M4A/WAV gibi biçimleri destekler).\n\(pi.error?.localizedDescription ?? "")"
+                let msg = "This media format can't be played by macOS (supported: MP4, MOV, M4V, MP3, M4A, WAV…). The file is still safely stored.\n\(pi.error?.localizedDescription ?? "")"
                 Task { @MainActor in self?.error = msg }
             }
             rateObservation = player.observe(\.rate) { p, _ in
                 let playing = p.rate != 0
                 Task { @MainActor in PlaybackActivity.shared.isPlaying = playing }
             }
-            player.allowsExternalPlayback = false // AirPlay ile dışarı aktarma yok
+            player.allowsExternalPlayback = false // no AirPlay
             player.replaceCurrentItem(with: playerItem)
             player.play()
         } catch {
@@ -95,7 +94,7 @@ struct PlayerView: NSViewRepresentable {
         v.controlsStyle = .floating
         v.showsFullScreenToggleButton = true
         v.allowsPictureInPicturePlayback = false
-        // "Şimdi Çalıyor" / Denetim Merkezi'nde başlık ve geçmiş görünmesin.
+        // Keep titles out of Now Playing / Control Center.
         v.updatesNowPlayingInfoCenter = false
         return v
     }
@@ -105,7 +104,7 @@ struct PlayerView: NSViewRepresentable {
     }
 }
 
-// MARK: - PDF / Resim / Metin
+// MARK: - PDF / image / text
 
 struct DocumentViewer: View {
     @EnvironmentObject var state: AppState
@@ -132,13 +131,15 @@ struct DocumentViewer: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 case .text(let s):
-                    ScrollView { Text(s).font(.body.monospaced()).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding() }
+                    ScrollView {
+                        Text(s).font(.body.monospaced()).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
                 }
             } else if let error {
                 Text(error).foregroundStyle(.secondary)
             } else {
-                ProgressView("Şifre çözülüyor…")
+                ProgressView("Decrypting…")
             }
         }
         .task(id: item.id) { await load() }
@@ -147,7 +148,8 @@ struct DocumentViewer: View {
 
     private func load() async {
         guard item.size <= Self.maxInMemory else {
-            error = "Dosya bellekte açmak için çok büyük."; return
+            error = "This file is too large to open in memory. Use Export Unencrypted if you really need it."
+            return
         }
         let vault = state.vault
         let item = self.item
@@ -159,10 +161,10 @@ struct DocumentViewer: View {
             }.value
             switch item.kind {
             case .pdf:
-                guard let doc = PDFDocument(data: data) else { throw VaultError.corrupted("PDF açılamadı") }
+                guard let doc = PDFDocument(data: data) else { throw VaultError.corrupted("could not open PDF") }
                 content = .pdf(doc)
             case .image:
-                guard let img = NSImage(data: data) else { throw VaultError.corrupted("Resim açılamadı") }
+                guard let img = NSImage(data: data) else { throw VaultError.corrupted("could not open image") }
                 content = .image(img)
             default:
                 content = .text(String(decoding: data.prefix(5 << 20), as: UTF8.self))
@@ -196,10 +198,10 @@ struct Unsupported: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "doc.questionmark").font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("Bu dosya türü için yerleşik önizleme yok.").foregroundStyle(.secondary)
-            Text("Dosya kasada şifreli olarak güvende. Başka bir uygulamada açmak için şifresiz dışa aktarmanız gerekir; bu durumda o uygulamanın geçmişinde görünebilir.")
+            Text("No built-in preview for this file type.").foregroundStyle(.secondary)
+            Text("The file is stored encrypted. To open it in another app you'd have to export it unencrypted — that app may then remember it in its history.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
-            Button("Şifresiz Dışa Aktar…") { state.export(item) }
+            Button("Export Unencrypted…") { state.export(item) }
         }
         .padding()
     }

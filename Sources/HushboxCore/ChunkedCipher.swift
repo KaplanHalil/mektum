@@ -38,14 +38,14 @@ public enum ChunkedCipher {
         let attrs = try FileManager.default.attributesOfItem(atPath: source.path)
         let plainSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
         guard let input = FileHandle(forReadingAtPath: source.path) else {
-            throw VaultError.io("okunamadı: \(source.lastPathComponent)")
+            throw VaultError.io("cannot read \(source.lastPathComponent)")
         }
         defer { try? input.close() }
 
         FileManager.default.createFile(atPath: destination.path, contents: nil,
                                        attributes: [.posixPermissions: 0o600])
         guard let output = FileHandle(forWritingAtPath: destination.path) else {
-            throw VaultError.io("yazılamadı")
+            throw VaultError.io("cannot write")
         }
         var success = false
         defer {
@@ -61,7 +61,7 @@ public enum ChunkedCipher {
             let remaining = plainSize - written
             let want = Int(min(UInt64(chunkSize), remaining))
             var chunk = try autoreleasepool { try input.read(upToCount: want) ?? Data() }
-            guard chunk.count == want else { throw VaultError.io("dosya okunurken boyut değişti") }
+            guard chunk.count == want else { throw VaultError.io("file changed size while reading") }
             let isLast = index == total - 1
             let sealed = try Crypto.seal(chunk, key: key, aad: aad(fileID: fileID, index: index, isLast: isLast))
             chunk.resetBytes(in: 0..<chunk.count)
@@ -121,16 +121,16 @@ public final class EncryptedFileReader: @unchecked Sendable {
         guard let head = try h.read(upToCount: ChunkedCipher.headerSize),
               head.count == ChunkedCipher.headerSize,
               head.prefix(4) == ChunkedCipher.magic
-        else { try? h.close(); throw VaultError.corrupted("geçersiz başlık") }
+        else { try? h.close(); throw VaultError.corrupted("invalid header") }
         chunkSize = Int(head.subdata(in: 4..<8).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
         plainSize = head.subdata(in: 8..<16).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }.littleEndian
-        guard chunkSize > 0 else { try? h.close(); throw VaultError.corrupted("parça boyutu") }
+        guard chunkSize > 0 else { try? h.close(); throw VaultError.corrupted("invalid chunk size") }
         chunkTotal = ChunkedCipher.chunkCount(plainSize: plainSize, chunkSize: chunkSize)
 
         // Dosya boyutu beklenenle uyuşmalı (kırpma/ekleme tespiti).
         let expected = UInt64(ChunkedCipher.headerSize) + chunkTotal * UInt64(ChunkedCipher.overhead) + plainSize
         let actual = try h.seekToEnd()
-        guard actual == expected else { try? h.close(); throw VaultError.corrupted("dosya boyutu uyuşmuyor") }
+        guard actual == expected else { try? h.close(); throw VaultError.corrupted("file size mismatch") }
     }
 
     deinit { close() }
@@ -160,7 +160,7 @@ public final class EncryptedFileReader: @unchecked Sendable {
         try handle.seek(toOffset: offset)
         guard let sealed = try handle.read(upToCount: plainLen + ChunkedCipher.overhead),
               sealed.count == plainLen + ChunkedCipher.overhead
-        else { throw VaultError.corrupted("eksik parça") }
+        else { throw VaultError.corrupted("missing chunk") }
         let plain = try Crypto.open(sealed, key: key,
                                     aad: ChunkedCipher.aad(fileID: fileID, index: index, isLast: isLast))
         cache.append((index, plain))

@@ -13,13 +13,13 @@ public enum VaultError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .wrongPassword: return "Parola yanlış."
-        case .corrupted(let s): return "Veri bozuk veya kurcalanmış: \(s)"
-        case .notFound: return "Öğe bulunamadı."
-        case .io(let s): return "Dosya hatası: \(s)"
-        case .vaultExists: return "Kasa zaten mevcut."
-        case .vaultMissing: return "Kasa bulunamadı."
-        case .locked: return "Kasa kilitli."
+        case .wrongPassword: return "Incorrect password."
+        case .corrupted(let s): return "Data is corrupted or has been tampered with: \(s)"
+        case .notFound: return "Item not found."
+        case .io(let s): return "File error: \(s)"
+        case .vaultExists: return "A vault already exists."
+        case .vaultMissing: return "Vault not found."
+        case .locked: return "The vault is locked."
         }
     }
 }
@@ -36,7 +36,7 @@ public enum Crypto {
         let status = data.withUnsafeMutableBytes {
             SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!)
         }
-        precondition(status == errSecSuccess, "SecRandomCopyBytes başarısız")
+        precondition(status == errSecSuccess, "SecRandomCopyBytes failed")
         return data
     }
 
@@ -59,7 +59,7 @@ public enum Crypto {
                 }
             }
         }
-        guard status == kCCSuccess else { throw VaultError.corrupted("PBKDF2 hata kodu \(status)") }
+        guard status == kCCSuccess else { throw VaultError.corrupted("PBKDF2 error \(status)") }
         defer { derived.resetBytes(in: 0..<derived.count) }
         return SymmetricKey(data: derived)
     }
@@ -67,7 +67,7 @@ public enum Crypto {
     /// AES-256-GCM ile şifreler. Çıktı: nonce(12) | şifreli metin | etiket(16)
     public static func seal(_ plaintext: Data, key: SymmetricKey, aad: Data = Data()) throws -> Data {
         let box = try AES.GCM.seal(plaintext, using: key, authenticating: aad)
-        guard let combined = box.combined else { throw VaultError.corrupted("GCM çıktısı yok") }
+        guard let combined = box.combined else { throw VaultError.corrupted("no GCM output") }
         return combined
     }
 
@@ -76,7 +76,7 @@ public enum Crypto {
             let box = try AES.GCM.SealedBox(combined: combined)
             return try AES.GCM.open(box, using: key, authenticating: aad)
         } catch {
-            throw VaultError.corrupted("kimlik doğrulama başarısız")
+            throw VaultError.corrupted("authentication failed")
         }
     }
 }

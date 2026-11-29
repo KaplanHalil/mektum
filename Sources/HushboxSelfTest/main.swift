@@ -1,7 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
-import GizliKasaCore
+import HushboxCore
 
 func tempDir() -> URL {
     let u = FileManager.default.temporaryDirectory.appendingPathComponent("gk-test-\(UUID().uuidString)")
@@ -125,6 +125,24 @@ struct VaultTests {
         try v3.unlock(password: "yeni")
         check(try v3.reader(for: v3.listItems()[0]).readAll() == content)
 
+        // Klasörler ve etiketler (eski formatlı dizin bu kasada açıldıktan sonra)
+        let f = try v3.createFolder(named: "Videos")
+        let itemID = v3.listItems()[0].id
+        try v3.move([itemID], to: f.id)
+        try v3.setTags(["İş", " gizli ", "iş", ""], for: itemID)
+        check(v3.listItems()[0].tags == ["İş", "gizli"])
+        check(v3.allTags() == ["gizli", "İş"] || v3.allTags() == ["İş", "gizli"])
+        let v4 = Vault(root: root)
+        try v4.unlock(password: "yeni")
+        check(v4.listFolders().map(\.name) == ["Videos"])
+        check(v4.listItems()[0].folderID == f.id)
+        try v4.renameFolder(f.id, to: "Movies")
+        try v4.deleteFolder(f.id)
+        check(v4.listFolders().isEmpty)
+        check(v4.listItems()[0].folderID == nil) // dosya silinmez, köke döner
+        check(v4.listItems()[0].tags.count == 2)
+        try v3.unlock(password: "yeni")
+
         try v3.delete(v3.listItems()[0])
         check(v3.listItems().isEmpty)
     }
@@ -160,6 +178,12 @@ run("boş dosya") { try c.emptyFile() }
 run("kurcalama / yanlış anahtar tespiti") { try c.tamperingDetected() }
 run("kırpma tespiti") { try c.truncationDetected() }
 run("kasa yaşam döngüsü (parola, içe aktarma, kilit, parola değişimi, silme)") { try VaultTests().fullLifecycle() }
+
+run("v0.1 dizin formatı ile geriye dönük uyumluluk") {
+    let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"a.mp4","size":10,"addedAt":0,"fileKey":"AAAA"}"#
+    let item = try JSONDecoder().decode(VaultItem.self, from: Data(json.utf8))
+    check(item.folderID == nil && item.tags.isEmpty && item.name == "a.mp4")
+}
 
 // Gerçek bir videoyu kasaya alıp şifreli akış üzerinden AVFoundation'a oynatılabilir mi diye sor.
 let sampleVideo = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/SiriSetup.framework/Versions/A/Resources/Siri Is Ready - 480 x 250.mp4")
