@@ -1,4 +1,4 @@
-import HushboxCore
+import MektumCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -27,7 +27,7 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("Hushbox") // never show file names in the window title
+        .navigationTitle("Mektum") // never show file names in the window title
         .toolbar {
             ToolbarItemGroup {
                 Button { state.pickFiles() } label: { Label("Add Files", systemImage: "plus") }
@@ -69,7 +69,7 @@ struct LibraryView: View {
             Button("Delete Originals Permanently", role: .destructive) { state.deleteOriginals(urls) }
             Button("Keep", role: .cancel) {}
         } message: {
-            Text("\(state.originalsToOfferDeletion.count) file(s) were encrypted into Hushbox. The unencrypted originals are still on disk and visible in Finder. Deleted originals do not go to the Trash.")
+            Text("\(state.originalsToOfferDeletion.count) file(s) were encrypted into Mektum. The unencrypted originals are still on disk and visible in Finder. Deleted originals do not go to the Trash.")
         }
         .alert("Error", isPresented: Binding(get: { state.errorMessage != nil },
                                             set: { if !$0 { state.errorMessage = nil } })) {
@@ -409,7 +409,7 @@ extension VaultItem {
 }
 
 extension Notification.Name {
-    static let newFolderRequested = Notification.Name("Hushbox.newFolderRequested")
+    static let newFolderRequested = Notification.Name("Mektum.newFolderRequested")
 }
 
 // MARK: - Drag & drop helpers

@@ -1,92 +1,95 @@
 #!/usr/bin/env swift
-// Draws the Hushbox app icon and writes Resources/AppIcon.icns.
+// Draws the Mektum app icon — a gold eight-pointed star (a classic motif of Ottoman
+// tile and geometric art) with a keyhole, on navy — and writes Resources/AppIcon.icns.
 //   swift Scripts/make_icon.swift
 import AppKit
 
-let size: CGFloat = 1024
 let outDir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Resources")
+let cs = CGColorSpaceCreateDeviceRGB()
+let ext: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
 
 func color(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
     CGColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
             blue: CGFloat(hex & 0xFF) / 255, alpha: a)
 }
 
-func drawIcon(in ctx: CGContext) {
-    let cs = CGColorSpaceCreateDeviceRGB()
+func gradient(_ cols: [UInt32], _ locs: [CGFloat]? = nil) -> CGGradient {
+    CGGradient(colorsSpace: cs, colors: cols.map { color($0) } as CFArray, locations: locs)!
+}
 
-    // macOS icon grid: 824×824 body centred on a 1024 canvas.
-    let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let bodyPath = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
-
-    // Drop shadow
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x000000, 0.35))
-    ctx.addPath(bodyPath)
-    ctx.setFillColor(color(0x2A1B7A))
-    ctx.fillPath()
-    ctx.restoreGState()
-
-    // Background gradient (violet → deep indigo)
-    ctx.saveGState()
-    ctx.addPath(bodyPath)
-    ctx.clip()
-    let bg = CGGradient(colorsSpace: cs, colors: [color(0x8B6CFF), color(0x4B2FD6), color(0x1E1360)] as CFArray,
-                        locations: [0, 0.55, 1])!
-    ctx.drawLinearGradient(bg, start: CGPoint(x: 300, y: 924), end: CGPoint(x: 724, y: 100),
-                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    // Soft top highlight
-    let glow = CGGradient(colorsSpace: cs, colors: [color(0xFFFFFF, 0.28), color(0xFFFFFF, 0)] as CFArray,
-                          locations: [0, 1])!
-    ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 400, y: 900), startRadius: 0,
-                           endCenter: CGPoint(x: 400, y: 900), endRadius: 560, options: [])
-    ctx.restoreGState()
-
-    // ---- The box ----
-    let boxBody = CGRect(x: 287, y: 250, width: 450, height: 360)
-    let lid = CGRect(x: 262, y: 632, width: 500, height: 120)
-    let white = CGGradient(colorsSpace: cs, colors: [color(0xFFFFFF), color(0xE4DCFF)] as CFArray,
-                           locations: [0, 1])!
-
-    for (rect, radius) in [(boxBody, CGFloat(64)), (lid, CGFloat(44))] {
-        let p = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+func fill(_ ctx: CGContext, _ path: CGPath, _ g: CGGradient, from: CGPoint, to: CGPoint,
+          shadow: (dy: CGFloat, blur: CGFloat, color: CGColor)? = nil) {
+    if let s = shadow {
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: color(0x10083A, 0.45))
-        ctx.addPath(p)
-        ctx.setFillColor(color(0xFFFFFF))
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.addPath(p)
-        ctx.clip()
-        ctx.drawLinearGradient(white, start: CGPoint(x: rect.midX, y: rect.maxY),
-                               end: CGPoint(x: rect.midX, y: rect.minY), options: [])
+        ctx.setShadow(offset: CGSize(width: 0, height: s.dy), blur: s.blur, color: s.color)
+        ctx.addPath(path); ctx.setFillColor(color(0x000000)); ctx.fillPath()
         ctx.restoreGState()
     }
-
-    // Lid handle slot
-    let slot = CGPath(roundedRect: CGRect(x: 452, y: 680, width: 120, height: 24),
-                      cornerWidth: 12, cornerHeight: 12, transform: nil)
-    ctx.addPath(slot)
-    ctx.setFillColor(color(0x4B2FD6, 0.35))
-    ctx.fillPath()
-
-    // Keyhole
-    let keyhole = CGMutablePath()
-    keyhole.addEllipse(in: CGRect(x: 512 - 52, y: 440, width: 104, height: 104))
-    keyhole.move(to: CGPoint(x: 512 - 26, y: 462))
-    keyhole.addLine(to: CGPoint(x: 512 - 40, y: 318))
-    keyhole.addQuadCurve(to: CGPoint(x: 512 - 28, y: 304), control: CGPoint(x: 512 - 41, y: 304))
-    keyhole.addLine(to: CGPoint(x: 512 + 28, y: 304))
-    keyhole.addQuadCurve(to: CGPoint(x: 512 + 40, y: 318), control: CGPoint(x: 512 + 41, y: 304))
-    keyhole.addLine(to: CGPoint(x: 512 + 26, y: 462))
-    keyhole.closeSubpath()
-    ctx.saveGState()
-    ctx.addPath(keyhole)
-    ctx.clip()
-    let hole = CGGradient(colorsSpace: cs, colors: [color(0x3A22B8), color(0x1E1360)] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(hole, start: CGPoint(x: 512, y: 544), end: CGPoint(x: 512, y: 304), options: [])
+    ctx.saveGState(); ctx.addPath(path); ctx.clip()
+    ctx.drawLinearGradient(g, start: from, end: to, options: ext)
     ctx.restoreGState()
+}
+
+/// Eight-pointed star = two overlapping squares (16 vertices).
+func star(center: CGPoint, radius R: CGFloat) -> CGPath {
+    let p = CGMutablePath()
+    let inner = R * 0.7654 // cos(45°) / cos(22.5°)
+    for k in 0..<16 {
+        let a = CGFloat(k) * .pi / 8 + .pi / 2
+        let r = k % 2 == 0 ? R : inner
+        let pt = CGPoint(x: center.x + r * cos(a), y: center.y + r * sin(a))
+        k == 0 ? p.move(to: pt) : p.addLine(to: pt)
+    }
+    p.closeSubpath()
+    return p
+}
+
+func keyhole(cx: CGFloat, top: CGFloat, r: CGFloat, height: CGFloat) -> CGPath {
+    let p = CGMutablePath()
+    let cy = top - r
+    p.addEllipse(in: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
+    let bottom = cy - height
+    let wTop = r * 0.5, wBot = r * 0.78, rr = r * 0.25
+    p.move(to: CGPoint(x: cx - wTop, y: cy - r * 0.4))
+    p.addLine(to: CGPoint(x: cx - wBot, y: bottom + rr))
+    p.addQuadCurve(to: CGPoint(x: cx - wBot + rr, y: bottom), control: CGPoint(x: cx - wBot, y: bottom))
+    p.addLine(to: CGPoint(x: cx + wBot - rr, y: bottom))
+    p.addQuadCurve(to: CGPoint(x: cx + wBot, y: bottom + rr), control: CGPoint(x: cx + wBot, y: bottom))
+    p.addLine(to: CGPoint(x: cx + wTop, y: cy - r * 0.4))
+    p.closeSubpath()
+    return p
+}
+
+func drawIcon(in ctx: CGContext) {
+    let center = CGPoint(x: 512, y: 512)
+    let gold = gradient([0xF6DE9C, 0xD9AE55, 0xA87A28], [0, 0.5, 1])
+
+    // macOS icon grid: 824×824 body on a 1024 canvas, navy gradient.
+    let body = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
+                      cornerWidth: 185, cornerHeight: 185, transform: nil)
+    fill(ctx, body, gradient([0x28406E, 0x15264A, 0x0A1428], [0, 0.55, 1]),
+         from: CGPoint(x: 512, y: 924), to: CGPoint(x: 512, y: 100),
+         shadow: (-12, 28, color(0x000000, 0.35)))
+    ctx.saveGState(); ctx.addPath(body); ctx.clip()
+    let glow = CGGradient(colorsSpace: cs, colors: [color(0xFFFFFF, 0.14), color(0xFFFFFF, 0)] as CFArray,
+                          locations: [0, 1])!
+    ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 512, y: 980), startRadius: 0,
+                           endCenter: CGPoint(x: 512, y: 980), endRadius: 620, options: [])
+    ctx.restoreGState()
+
+    // Gold star frame
+    fill(ctx, star(center: center, radius: 330), gold, from: CGPoint(x: 380, y: 840), to: CGPoint(x: 650, y: 190),
+         shadow: (-10, 26, color(0x000000, 0.5)))
+    fill(ctx, star(center: center, radius: 286), gradient([0x1C3160, 0x0C1830]),
+         from: CGPoint(x: 512, y: 800), to: CGPoint(x: 512, y: 230))
+
+    // Thin inner ring
+    ctx.addEllipse(in: CGRect(x: 512 - 175, y: 512 - 175, width: 350, height: 350))
+    ctx.setStrokeColor(color(0xD9AE55, 0.5)); ctx.setLineWidth(6); ctx.strokePath()
+
+    // Gold keyhole
+    fill(ctx, keyhole(cx: 512, top: 640, r: 62, height: 200), gold,
+         from: CGPoint(x: 512, y: 640), to: CGPoint(x: 512, y: 380))
 }
 
 func render(_ px: Int) -> Data {
@@ -94,16 +97,15 @@ func render(_ px: Int) -> Data {
                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let gc = NSGraphicsContext(bitmapImageRep: rep)!
-    let ctx = gc.cgContext
-    ctx.interpolationQuality = .high
-    ctx.scaleBy(x: CGFloat(px) / size, y: CGFloat(px) / size)
-    drawIcon(in: ctx)
+    gc.cgContext.interpolationQuality = .high
+    gc.cgContext.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
+    drawIcon(in: gc.cgContext)
     gc.flushGraphics()
     return rep.representation(using: .png, properties: [:])!
 }
 
 let fm = FileManager.default
-let iconset = fm.temporaryDirectory.appendingPathComponent("Hushbox-\(UUID().uuidString).iconset")
+let iconset = fm.temporaryDirectory.appendingPathComponent("Mektum-\(UUID().uuidString).iconset")
 try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
 for base in [16, 32, 128, 256, 512] {
     try render(base).write(to: iconset.appendingPathComponent("icon_\(base)x\(base).png"))

@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "Hushbox",
+    name: "Mektum",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "Hushbox", targets: ["Hushbox"]),
-        .library(name: "HushboxCore", targets: ["HushboxCore"]),
+        .executable(name: "Mektum", targets: ["Mektum"]),
+        .library(name: "MektumCore", targets: ["MektumCore"]),
     ],
     targets: [
-        .target(name: "HushboxCore"),
-        .executableTarget(name: "Hushbox", dependencies: ["HushboxCore"]),
+        .target(name: "MektumCore"),
+        .executableTarget(name: "Mektum", dependencies: ["MektumCore"]),
         // Command Line Tools ortamında XCTest/Swift Testing makroları olmadığı için
-        // testler bağımsız bir program olarak çalışır:  swift run HushboxSelfTest
-        .executableTarget(name: "HushboxSelfTest", dependencies: ["HushboxCore"]),
+        // testler bağımsız bir program olarak çalışır:  swift run MektumSelfTest
+        .executableTarget(name: "MektumSelfTest", dependencies: ["MektumCore"]),
     ]
 )

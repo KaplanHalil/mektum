@@ -22,14 +22,14 @@ struct SettingsView: View {
                     Text("Tip: with this option, dragging files in from Finder locks the vault. Use Add Files (⌘O) instead.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Hushbox always locks when your Mac sleeps, the screen locks or you switch users.")
+                Text("Mektum always locks when your Mac sleeps, the screen locks or you switch users.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Panic") {
                 Toggle("Enable panic shortcut \(PanicHotKey.displayString)", isOn: $state.panicHotKeyEnabled)
-                Toggle("Quit Hushbox instead of hiding it", isOn: $state.panicQuits)
-                Text("Works from any app. Instantly stops playback, locks the vault and hides Hushbox.")
+                Toggle("Quit Mektum instead of hiding it", isOn: $state.panicQuits)
+                Text("Works from any app. Instantly stops playback, locks the vault and hides Mektum.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

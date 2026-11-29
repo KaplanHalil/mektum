@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// System-wide panic shortcut (⌃⌥⌘H) that works even when Hushbox is in the background.
+/// System-wide panic shortcut (⌃⌥⌘H) that works even when Mektum is in the background.
 ///
 /// Uses Carbon's `RegisterEventHotKey`, which — unlike a global NSEvent monitor —
 /// needs no Accessibility permission and never sees any other keystrokes.
@@ -33,7 +33,7 @@ final class PanicHotKey {
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handlerRef)
         guard status == noErr else { return }
 
-        let id = EventHotKeyID(signature: OSType(0x4853_4258) /* 'HSBX' */, id: 1)
+        let id = EventHotKeyID(signature: OSType(0x4D4B_544D) /* 'MKTM' */, id: 1)
         let result = RegisterEventHotKey(Self.keyCode, Self.modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
         if result != noErr { unregister() }
     }

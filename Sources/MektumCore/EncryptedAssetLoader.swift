@@ -2,17 +2,17 @@ import AVFoundation
 
 /// AVPlayer'a şifreli dosyayı, diske hiç düz veri yazmadan sunar.
 ///
-/// Oynatıcı "hushbox://<uuid>.<uzantı>" adresini ister; AVFoundation bu şemayı
+/// Oynatıcı "mektum://<uuid>.<uzantı>" adresini ister; AVFoundation bu şemayı
 /// tanımadığı için istekleri bu temsilciye yönlendirir. Biz de istenen bayt
 /// aralığına denk gelen 1 MiB'lık parçaları bellekte çözüp veririz.
 /// Dış oynatıcı (QuickTime vb.) kullanılmadığı için onların geçmişine kayıt düşmez.
 public final class EncryptedAssetLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
-    public static let scheme = "hushbox"
+    public static let scheme = "mektum"
 
     private let reader: EncryptedFileReader
     private let contentType: String
-    private let delegateQueue = DispatchQueue(label: "hushbox.loader.delegate")
-    private let workQueue = DispatchQueue(label: "hushbox.loader.work", qos: .userInitiated,
+    private let delegateQueue = DispatchQueue(label: "mektum.loader.delegate")
+    private let workQueue = DispatchQueue(label: "mektum.loader.work", qos: .userInitiated,
                                           attributes: .concurrent)
     private let maxResponse = 512 * 1024
 

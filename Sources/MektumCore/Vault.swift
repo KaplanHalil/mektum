@@ -91,14 +91,14 @@ public final class Vault: @unchecked Sendable {
     private var indexURL: URL { root.appendingPathComponent("index.bin") }
     private var blobsURL: URL { root.appendingPathComponent("blobs", isDirectory: true) }
 
-    /// Varsayılan konum: ~/Library/Application Support/Hushbox/.vault (Finder'da gizli).
-    /// Geliştirme/test için HUSHBOX_VAULT_PATH ortam değişkeniyle değiştirilebilir.
+    /// Varsayılan konum: ~/Library/Application Support/Mektum/.vault (Finder'da gizli).
+    /// Geliştirme/test için MEKTUM_VAULT_PATH ortam değişkeniyle değiştirilebilir.
     public static var defaultLocation: URL {
-        if let custom = ProcessInfo.processInfo.environment["HUSHBOX_VAULT_PATH"], !custom.isEmpty {
+        if let custom = ProcessInfo.processInfo.environment["MEKTUM_VAULT_PATH"], !custom.isEmpty {
             return URL(fileURLWithPath: custom, isDirectory: true)
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Hushbox", isDirectory: true)
+        return base.appendingPathComponent("Mektum", isDirectory: true)
             .appendingPathComponent(".vault", isDirectory: true)
     }
 
@@ -106,29 +106,31 @@ public final class Vault: @unchecked Sendable {
         self.root = root
     }
 
-    /// Uygulamanın eski adıyla (GizliKasa) oluşturulmuş kasayı yeni konuma taşır.
+    /// Uygulamanın eski adlarıyla (GizliKasa, Hushbox) oluşturulmuş kasayı yeni konuma taşır.
     /// Yeni konumda kasa yoksa ve eskisi varsa klasör olduğu gibi taşınır. Taşındıysa true.
     @discardableResult
     public static func migrateLegacyVault(to newRoot: URL = Vault.defaultLocation) -> Bool {
-        guard ProcessInfo.processInfo.environment["HUSHBOX_VAULT_PATH"] == nil else { return false }
+        guard ProcessInfo.processInfo.environment["MEKTUM_VAULT_PATH"] == nil else { return false }
         let fm = FileManager.default
+        guard !fm.fileExists(atPath: newRoot.appendingPathComponent("vault.json").path) else { return false }
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let legacyParent = base.appendingPathComponent("GizliKasa", isDirectory: true)
-        let legacy = legacyParent.appendingPathComponent(".vault", isDirectory: true)
-        guard fm.fileExists(atPath: legacy.appendingPathComponent("vault.json").path),
-              !fm.fileExists(atPath: newRoot.appendingPathComponent("vault.json").path)
-        else { return false }
-        do {
-            try fm.createDirectory(at: newRoot.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: newRoot.path) { try fm.removeItem(at: newRoot) } // boş kalıntı
-            try fm.moveItem(at: legacy, to: newRoot)
-            hideFromFinder(newRoot)
-            // Eski üst klasör boş kaldıysa kaldır.
-            if (try? fm.contentsOfDirectory(atPath: legacyParent.path))?.filter({ $0 != ".DS_Store" }).isEmpty == true {
-                try? fm.removeItem(at: legacyParent)
-            }
-            return true
-        } catch { return false }
+        for legacyName in ["Hushbox", "GizliKasa"] {
+            let legacyParent = base.appendingPathComponent(legacyName, isDirectory: true)
+            let legacy = legacyParent.appendingPathComponent(".vault", isDirectory: true)
+            guard fm.fileExists(atPath: legacy.appendingPathComponent("vault.json").path) else { continue }
+            do {
+                try fm.createDirectory(at: newRoot.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: newRoot.path) { try fm.removeItem(at: newRoot) } // boş kalıntı
+                try fm.moveItem(at: legacy, to: newRoot)
+                hideFromFinder(newRoot)
+                // Eski üst klasör boş kaldıysa kaldır.
+                if (try? fm.contentsOfDirectory(atPath: legacyParent.path))?.filter({ $0 != ".DS_Store" }).isEmpty == true {
+                    try? fm.removeItem(at: legacyParent)
+                }
+                return true
+            } catch { return false }
+        }
+        return false
     }
 
     public var exists: Bool { FileManager.default.fileExists(atPath: headerURL.path) }

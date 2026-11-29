@@ -2,12 +2,12 @@ import AppKit
 import SwiftUI
 
 @main
-struct HushboxApp: App {
+struct MektumApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var state = AppState()
 
     var body: some Scene {
-        Window("Hushbox", id: "main") {
+        Window("Mektum", id: "main") {
             RootView()
                 .environmentObject(state)
                 .frame(minWidth: 900, minHeight: 520)

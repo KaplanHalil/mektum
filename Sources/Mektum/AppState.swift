@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import HushboxCore
+import MektumCore
 import SwiftUI
 
 /// Sidebar destinations.
@@ -18,7 +18,7 @@ enum BackgroundLockMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .never: return "Never"
-        case .whenHidden: return "When Hushbox is hidden or minimized"
+        case .whenHidden: return "When Mektum is hidden or minimized"
         case .whenInactive: return "When I switch to another app"
         }
     }
@@ -419,7 +419,7 @@ final class AppState: ObservableObject {
 }
 
 extension Notification.Name {
-    static let vaultDidLock = Notification.Name("Hushbox.vaultDidLock")
+    static let vaultDidLock = Notification.Name("Mektum.vaultDidLock")
 }
 
 /// Postpones the idle lock while media is playing.

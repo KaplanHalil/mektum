@@ -24,7 +24,7 @@ struct SetupView: View {
             LockScreenBackground()
             VStack(spacing: 18) {
                 AppLogo(size: 96)
-                Text("Welcome to Hushbox").font(.title.bold())
+                Text("Welcome to Mektum").font(.title.bold())
                 Text("Choose a master password. Every file you add is encrypted with AES-256 using a key derived from it.\n**If you forget it, your files cannot be recovered.**")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
@@ -103,7 +103,7 @@ struct UnlockView: View {
             LockScreenBackground()
             VStack(spacing: 18) {
                 AppLogo(size: 96)
-                Text("Hushbox is locked").font(.title.bold())
+                Text("Mektum is locked").font(.title.bold())
                 if state.migratedLegacyVault {
                     Text("Your existing vault was moved over — unlock it with the same password.")
                         .font(.caption).foregroundStyle(.secondary)

@@ -1,7 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
-import HushboxCore
+import MektumCore
 
 func tempDir() -> URL {
     let u = FileManager.default.temporaryDirectory.appendingPathComponent("gk-test-\(UUID().uuidString)")
