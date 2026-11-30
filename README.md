@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/KaplanHalil/mektum/actions/workflows/ci.yml"><img src="https://github.com/KaplanHalil/mektum/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?logo=swift&logoColor=white" alt="Swift 5.9+">
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-1B2A4A" alt="AES-256-GCM">
@@ -138,6 +139,7 @@ swift Scripts/make_icon.swift                             # regenerate Resources
 | `Sources/MektumSelfTest` | Standalone test runner (XCTest isn't available with the Command Line Tools alone) |
 | `Scripts/make_icon.swift` | Draws the app icon in code |
 | `build.sh` | Release build, `.app` bundle and ad-hoc signature |
+| `.github/workflows/ci.yml` | Runs the self-tests and builds the app on every push |
 
 > In the macOS 27 SDK, SwiftUI's `@State` is a macro whose plugin ships only with Xcode. So that the project
 > still builds with just the Command Line Tools, the code uses `@ViewState`, an alias for `SwiftUI.State`.
