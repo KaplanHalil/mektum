@@ -37,7 +37,16 @@ public struct VaultItem: Codable, Identifiable, Hashable, Sendable {
 
     public enum Kind: String, Sendable { case video, audio, pdf, image, text, other }
 
+    /// Text formats macOS doesn't (reliably) classify as text.
+    static let extraTextExtensions: Set<String> = [
+        "json", "jsonl", "ndjson", "geojson", "log", "env", "ini", "toml", "conf", "cfg",
+        "properties", "srt", "vtt", "csv", "tsv", "md", "yaml", "yml",
+    ]
+
+    public var isJSON: Bool { ["json", "geojson", "jsonl", "ndjson"].contains(fileExtension) }
+
     public var kind: Kind {
+        if Self.extraTextExtensions.contains(fileExtension) { return .text }
         guard let t = utType else { return .other }
         if t.conforms(to: .pdf) { return .pdf }
         if t.conforms(to: .movie) || t.conforms(to: .video) { return .video }

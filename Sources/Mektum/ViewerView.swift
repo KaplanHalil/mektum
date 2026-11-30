@@ -111,12 +111,18 @@ struct DocumentViewer: View {
     let item: VaultItem
     @ViewState private var content: Content?
     @ViewState private var error: String?
+    @ViewState private var showRaw = false
 
     enum Content {
         case pdf(PDFDocument)
         case image(NSImage)
-        case text(String)
+        /// `formatted` is set for valid JSON.
+        case text(raw: String, formatted: String?, truncated: Bool)
+        case empty
+        case binary
     }
+
+    private static let maxText = 20 << 20 // show at most 20 MB of text
 
     private static let maxInMemory: UInt64 = 1 << 30 // 1 GiB
 
@@ -130,10 +136,19 @@ struct DocumentViewer: View {
                         Image(nsImage: img).resizable().scaledToFit()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                case .text(let s):
-                    ScrollView {
-                        Text(s).font(.body.monospaced()).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                case .text(let raw, let formatted, let truncated):
+                    VStack(spacing: 0) {
+                        TextInfoBar(item: item, formatted: formatted, truncated: truncated, showRaw: $showRaw)
+                        Divider()
+                        TextPreview(text: (showRaw ? nil : formatted) ?? raw)
+                    }
+                case .empty:
+                    Placeholder(symbol: "doc", text: "This file is empty (0 bytes).")
+                case .binary:
+                    VStack(spacing: 12) {
+                        Placeholder(symbol: "doc.questionmark",
+                                    text: "This file doesn't look like text, so it can't be previewed.")
+                        Button("Export Unencrypted…") { state.export(item) }
                     }
                 }
             } else if let error {
@@ -167,11 +182,103 @@ struct DocumentViewer: View {
                 guard let img = NSImage(data: data) else { throw VaultError.corrupted("could not open image") }
                 content = .image(img)
             default:
-                content = .text(String(decoding: data.prefix(5 << 20), as: UTF8.self))
+                let isJSON = item.isJSON
+                let maxText = Self.maxText
+                let truncated = data.count > maxText
+                content = await Task.detached(priority: .userInitiated) { () -> Content in
+                    switch TextDecoding.decode(data.prefix(maxText)) {
+                    case .empty: return .empty
+                    case .binary: return .binary
+                    case .text(let s):
+                        var formatted: String?
+                        if isJSON, !truncated {
+                            formatted = TextDecoding.prettyJSON(s) ?? TextDecoding.prettyJSONLines(s)
+                        }
+                        return .text(raw: s, formatted: formatted, truncated: truncated)
+                    }
+                }.value
             }
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+struct Placeholder: View {
+    let symbol: String
+    let text: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 40))
+            Text(text).multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Small header above text previews: file type, size, JSON formatted/raw switch.
+struct TextInfoBar: View {
+    let item: VaultItem
+    let formatted: String?
+    let truncated: Bool
+    @Binding var showRaw: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(item.fileExtension.uppercased()).font(.caption.weight(.semibold))
+            Text(ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file))
+                .font(.caption).foregroundStyle(.secondary)
+            if truncated {
+                Text("Showing the first 20 MB").font(.caption).foregroundStyle(.orange)
+            } else if item.isJSON && formatted == nil {
+                Label("Not valid JSON — showing raw text", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Spacer()
+            if formatted != nil {
+                Picker("", selection: $showRaw) {
+                    Text("Formatted").tag(false)
+                    Text("Raw").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+}
+
+/// Read-only AppKit text view: fast for large files, selectable, ⌘F find bar.
+struct TextPreview: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        let tv = scroll.documentView as! NSTextView
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.isRichText = false
+        tv.allowsUndo = false
+        tv.usesFindBar = true
+        tv.isIncrementalSearchingEnabled = true
+        tv.isAutomaticLinkDetectionEnabled = false
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isContinuousSpellCheckingEnabled = false
+        tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tv.textColor = .textColor
+        tv.backgroundColor = .textBackgroundColor
+        tv.textContainerInset = NSSize(width: 10, height: 10)
+        tv.string = text
+        return scroll
+    }
+
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        guard let tv = nsView.documentView as? NSTextView, tv.string != text else { return }
+        tv.string = text
+        tv.scroll(.zero)
     }
 }
 

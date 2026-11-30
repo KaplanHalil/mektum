@@ -185,6 +185,27 @@ run("v0.1 dizin formatı ile geriye dönük uyumluluk") {
     check(item.folderID == nil && item.tags.isEmpty && item.name == "a.mp4")
 }
 
+run("metin çözme ve JSON biçimlendirme") {
+    check(TextDecoding.decode(Data()) == .empty)
+    check(TextDecoding.decode(Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01])) == .binary)
+    let json = "{\"b\":1,\"a\":[true,null],\"url\":\"x/y\",\"ş\":\"ğ\"}"
+    check(TextDecoding.decode(Data(json.utf8)) == .text(json))
+    // UTF-8 BOM, UTF-16 LE BOM ve BOM'suz UTF-16 LE
+    check(TextDecoding.decode(Data([0xEF, 0xBB, 0xBF]) + Data(json.utf8)) == .text(json))
+    check(TextDecoding.decode(Data([0xFF, 0xFE]) + json.data(using: .utf16LittleEndian)!) == .text(json))
+    check(TextDecoding.decode(json.data(using: .utf16LittleEndian)!) == .text(json))
+    let pretty = TextDecoding.prettyJSON(json)
+    check(pretty?.contains("\n") == true && pretty?.contains("x/y") == true)
+    check(pretty.map { $0.range(of: "\"a\"")!.lowerBound < $0.range(of: "\"b\"")!.lowerBound } == true)
+    check(TextDecoding.prettyJSON("{bozuk") == nil)
+    check(TextDecoding.prettyJSONLines("{\"a\":1}\n{\"b\":2}\n")?.contains("\"b\" : 2") == true)
+    // .json/.jsonl her zaman metin olarak görüntülenir
+    for name in ["a.json", "b.JSONL", "c.ndjson", "d.log", "e.yml"] {
+        let item = try JSONDecoder().decode(VaultItem.self, from: Data(#"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"\#(name)","size":1,"addedAt":0,"fileKey":"AAAA"}"#.utf8))
+        check(item.kind == .text)
+    }
+}
+
 // Gerçek bir videoyu kasaya alıp şifreli akış üzerinden AVFoundation'a oynatılabilir mi diye sor.
 let sampleVideo = URL(fileURLWithPath: "/System/Library/PrivateFrameworks/SiriSetup.framework/Versions/A/Resources/Siri Is Ready - 480 x 250.mp4")
 if FileManager.default.fileExists(atPath: sampleVideo.path) {
